@@ -10,8 +10,8 @@ name: Publish container images
 # the commit and `latest`, to both registries:
 #   git.deftmartian.dev/deftmartian/household-finance-bot  (household-finance-deploy pulls :latest)
 #   ghcr.io/deftmartian/household-finance-bot              (public)
-# The GHCR token comes from OpenBao (role publish-household-finance: a push by
-# andrew to main of this repository only).
+# The GHCR and Forgejo registry tokens come from OpenBao (role
+# publish-household-finance: a push by andrew to main of this repository only).
 
 on:
   push:
@@ -19,8 +19,6 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
-
-enable-openid-connect: true
 
 concurrency:
   group: publish-images-${{ github.ref }}
@@ -75,6 +73,8 @@ jobs:
     needs: verify
     runs-on: trixie-docker
     timeout-minutes: 30
+    # OIDC on this job only, so the job that runs the dependencies (verify) gets no token.
+    enable-openid-connect: true
     env:
       BAO_ADDR: https://bao.bargen.ca
     steps:
@@ -94,7 +94,7 @@ jobs:
       - uses: actions/checkout@v7
         if: env.RELEASE == '1'
 
-      - name: GHCR token from OpenBao (role publish-household-finance)
+      - name: Registry tokens from OpenBao (role publish-household-finance)
         if: env.RELEASE == '1'
         run: |
           set -euo pipefail
@@ -109,12 +109,16 @@ jobs:
                  | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["data"]["token"])')
           echo "::add-mask::${ghcr}"
           echo "GHCR_TOKEN=${ghcr}" >> "$GITHUB_ENV"
+          registry=$(curl -fsS -H "X-Vault-Token: ${token}" "${BAO_ADDR}/v1/secret/data/forgejo/registry-push" \
+                     | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["data"]["token"])')
+          echo "::add-mask::${registry}"
+          echo "REGISTRY_TOKEN=${registry}" >> "$GITHUB_ENV"
 
       - name: Log in to both registries
         if: env.RELEASE == '1'
         run: |
           set -euo pipefail
-          echo "${{ secrets.REGISTRY_TOKEN }}" | docker login git.deftmartian.dev -u "${{ vars.REGISTRY_USER }}" --password-stdin
+          echo "${REGISTRY_TOKEN}" | docker login git.deftmartian.dev -u "${{ vars.REGISTRY_USER }}" --password-stdin
           echo "${GHCR_TOKEN}" | docker login ghcr.io -u deftmartian --password-stdin
 
       - name: Build and publish household-finance-bot (commit and latest)
